@@ -8,6 +8,7 @@ import { cleanText } from "./lib/validation";
 import { todayUTC } from "./lib/dates";
 import { isOut, loansForTool } from "./lib/loans";
 import { toToolCard } from "./lib/tools";
+import { authorize } from "./lib/policy";
 
 /** PUBLIC: available tools, name + category ONLY (no owner info). Paginated. */
 export const listPublic = query({
@@ -92,6 +93,7 @@ export const create = mutation({
     args: toolFields,
     handler: async (ctx, args) => {
         const me = await requireUser(ctx);
+        authorize("tool.create", me, undefined);
         return await ctx.db.insert("tools", {
             ownerId: me._id, // owner = caller, never taken from args
             name: cleanText(args.name, "Name", { max: 80 }),
@@ -102,15 +104,14 @@ export const create = mutation({
     },
 });
 
-/** Owner only. */
+/** Owner only (see POLICY["tool.update"]). */
 export const update = mutation({
     args: { toolId: v.id("tools"), ...toolFields },
     handler: async (ctx, { toolId, ...fields }) => {
         const me = await requireUser(ctx);
         const tool = await ctx.db.get(toolId);
         if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND", "Tool not found.");
-        if (tool.ownerId !== me._id)
-            fail("FORBIDDEN", "You can only edit your own tools.");
+        authorize("tool.update", me, tool);
 
         await ctx.db.patch(toolId, {
             name: cleanText(fields.name, "Name", { max: 80 }),
@@ -121,19 +122,18 @@ export const update = mutation({
     },
 });
 
-/** Owner OR admin. Soft delete; pending requests are auto-declined. */
+/** Owner OR admin (see POLICY["tool.remove"]). Soft delete; pending requests are auto-declined. */
 export const remove = mutation({
     args: { toolId: v.id("tools") },
     handler: async (ctx, { toolId }) => {
         const me = await requireUser(ctx);
         const tool = await ctx.db.get(toolId);
         if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND", "Tool not found.");
+        authorize("tool.remove", me, tool);
 
-        const isOwner = tool.ownerId === me._id;
+        // Business rule (not a permission): owners must wait until the tool is back.
+        // Admins can still remove it for moderation.
         const isAdmin = me.role === "admin";
-        if (!isOwner && !isAdmin)
-            fail("FORBIDDEN", "You can only remove your own tools.");
-
         const approved = await loansForTool(ctx, toolId, "approved");
         if (approved.length > 0 && !isAdmin) {
             fail("CONFLICT", "This tool has an approved loan. Mark it returned first.");

@@ -8,7 +8,9 @@ import {
     isValidDate,
     rangesOverlap,
 } from "./lib/dates";
+import { POLICY } from "./lib/policy";
 import type { FunctionReturnType } from "convex/server";
+import type { Doc, Id } from "./_generated/dataModel";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -550,5 +552,58 @@ describe("loans: cancel", () => {
             toolId, startDate: "2027-01-10", endDate: "2027-01-12",
         });
         expect(again).toBeTruthy();
+    });
+});
+
+// ─────────────────────────────────────────────
+// I. Policy matrix (the permission table itself)
+// ─────────────────────────────────────────────
+describe("policy matrix", () => {
+    const user = (id: string, role: "admin" | "user") =>
+        ({ _id: id as Id<"users">, role }) as Doc<"users">;
+    const admin = user("u_admin", "admin");
+    const owner = user("u_owner", "user");
+    const borrower = user("u_borrower", "user");
+    const stranger = user("u_stranger", "user");
+
+    const tool = { ownerId: owner._id } as Doc<"tools">;
+    const loan = { lenderId: owner._id, borrowerId: borrower._id } as Doc<"loans">;
+
+    test("#42 every rule allows exactly the right people", () => {
+        const can = {
+            "tool.create": [admin, owner, borrower, stranger],
+            "tool.update": [owner],
+            "tool.remove": [owner, admin],
+            "loan.request": [admin, borrower, stranger], // everyone except the owner
+            "loan.approve": [owner],
+            "loan.decline": [owner],
+            "loan.cancel": [borrower],
+            "loan.markReturned": [owner, admin],
+            "admin.viewAllLoans": [admin],
+            "admin.listUsers": [admin],
+            "admin.setTrustedLender": [admin],
+        } as const;
+
+        // Make sure the test covers every action in POLICY (no rule left untested).
+        expect(Object.keys(can).sort()).toEqual(Object.keys(POLICY).sort());
+
+        const everyone = [admin, owner, borrower, stranger];
+        const resourceFor = (action: string) =>
+            action.startsWith("tool.") || action === "loan.request" ? tool
+                : action.startsWith("loan.") ? loan
+                    : undefined;
+
+        for (const [action, allowed] of Object.entries(can)) {
+            const rule = POLICY[action as keyof typeof POLICY] as {
+                allow: (u: Doc<"users">, r: unknown) => boolean;
+            };
+            for (const person of everyone) {
+                const expected = (allowed as readonly Doc<"users">[]).includes(person);
+                expect(
+                    rule.allow(person, resourceFor(action)),
+                    `${action} for ${person._id}`
+                ).toBe(expected);
+            }
+        }
     });
 });

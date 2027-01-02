@@ -17,8 +17,9 @@ import {
     loansForTool,
     withNames,
 } from "./lib/loans";
+import { authorize } from "./lib/policy";
 
-/** Borrower asks for a tool for a date range. */
+/** Borrower asks for a tool for a date range (see POLICY["loan.request"]). */
 export const request = mutation({
     args: {
         toolId: v.id("tools"),
@@ -31,7 +32,7 @@ export const request = mutation({
 
         const tool = await ctx.db.get(toolId);
         if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND", "Tool not found.");
-        if (tool.ownerId === me._id) fail("FORBIDDEN", "You can't borrow your own tool.");
+        authorize("loan.request", me, tool);
 
         if (!isValidDate(startDate) || !isValidDate(endDate))
             fail("INVALID_INPUT", "Please pick valid dates.");
@@ -67,16 +68,14 @@ export const request = mutation({
     },
 });
 
-/** Lender approves. Overlapping pending requests are auto-declined. */
+/** Lender approves (see POLICY["loan.approve"]). Overlapping pending requests are auto-declined. */
 export const approve = mutation({
     args: { loanId: v.id("loans") },
     handler: async (ctx, { loanId }) => {
         const me = await requireUser(ctx);
         const today = todayUTC();
         const loan = await getLoanOrFail(ctx, loanId);
-
-        if (loan.lenderId !== me._id)
-            fail("FORBIDDEN", "Only the tool's owner can approve this request.");
+        authorize("loan.approve", me, loan);
         assertTransition(loan.status, "approved");
 
         const tool = await ctx.db.get(loan.toolId);
@@ -110,28 +109,39 @@ export const approve = mutation({
     },
 });
 
-/** Lender declines. */
+/** Lender declines (see POLICY["loan.decline"]). */
 export const decline = mutation({
     args: { loanId: v.id("loans") },
     handler: async (ctx, { loanId }) => {
         const me = await requireUser(ctx);
         const loan = await getLoanOrFail(ctx, loanId);
-        if (loan.lenderId !== me._id)
-            fail("FORBIDDEN", "Only the tool's owner can decline this request.");
+        authorize("loan.decline", me, loan);
         assertTransition(loan.status, "declined");
         await ctx.db.patch(loanId, { status: "declined", decidedAt: Date.now() });
         // Step 5: notify borrower (declined)
     },
 });
 
-/** Lender (or admin) marks the tool as returned. */
+/** Borrower cancels their own request, only while pending (see POLICY["loan.cancel"]). */
+export const cancel = mutation({
+    args: { loanId: v.id("loans") },
+    handler: async (ctx, { loanId }) => {
+        const me = await requireUser(ctx);
+        const loan = await getLoanOrFail(ctx, loanId);
+        authorize("loan.cancel", me, loan);
+        assertTransition(loan.status, "cancelled");
+        await ctx.db.patch(loanId, { status: "cancelled", cancelledAt: Date.now() });
+        // Step 5: notify lender (request cancelled)
+    },
+});
+
+/** Lender or admin marks the tool as returned (see POLICY["loan.markReturned"]). */
 export const markReturned = mutation({
     args: { loanId: v.id("loans") },
     handler: async (ctx, { loanId }) => {
         const me = await requireUser(ctx);
         const loan = await getLoanOrFail(ctx, loanId);
-        if (loan.lenderId !== me._id && me.role !== "admin")
-            fail("FORBIDDEN", "Only the tool's owner can mark it returned.");
+        authorize("loan.markReturned", me, loan);
         assertTransition(loan.status, "returned");
         await ctx.db.patch(loanId, { status: "returned", returnedAt: Date.now() });
         // Step 5: notify borrower (returned)
@@ -163,19 +173,5 @@ export const incoming = query({
             .order("desc")
             .paginate(paginationOpts);
         return { ...page, page: await withNames(ctx, page.page, todayUTC()) };
-    },
-});
-
-/** Borrower cancels their own request (only while pending). */
-export const cancel = mutation({
-    args: { loanId: v.id("loans") },
-    handler: async (ctx, { loanId }) => {
-        const me = await requireUser(ctx);
-        const loan = await getLoanOrFail(ctx, loanId);
-        if (loan.borrowerId !== me._id)
-            fail("FORBIDDEN", "You can only cancel your own requests.");
-        assertTransition(loan.status, "cancelled");
-        await ctx.db.patch(loanId, { status: "cancelled", cancelledAt: Date.now() });
-        // Step 5: notify lender (request cancelled)
     },
 });
