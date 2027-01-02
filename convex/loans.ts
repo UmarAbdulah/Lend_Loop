@@ -165,3 +165,17 @@ export const incoming = query({
         return { ...page, page: await withNames(ctx, page.page, todayUTC()) };
     },
 });
+
+/** Borrower cancels their own request (only while pending). */
+export const cancel = mutation({
+    args: { loanId: v.id("loans") },
+    handler: async (ctx, { loanId }) => {
+        const me = await requireUser(ctx);
+        const loan = await getLoanOrFail(ctx, loanId);
+        if (loan.borrowerId !== me._id)
+            fail("FORBIDDEN", "You can only cancel your own requests.");
+        assertTransition(loan.status, "cancelled");
+        await ctx.db.patch(loanId, { status: "cancelled", cancelledAt: Date.now() });
+        // Step 5: notify lender (request cancelled)
+    },
+});

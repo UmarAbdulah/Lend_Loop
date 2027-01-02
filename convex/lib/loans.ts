@@ -8,10 +8,11 @@ type LoanStatus = Doc<"loans">["status"];
 
 /** The only status changes allowed */
 const TRANSITIONS: Record<LoanStatus, LoanStatus[]> = {
-    pending: ["approved", "declined"],
+    pending: ["approved", "declined", "cancelled"],
     approved: ["returned"],
     declined: [],
     returned: [],
+    cancelled: [],
 };
 
 export function assertTransition(from: LoanStatus, to: LoanStatus) {

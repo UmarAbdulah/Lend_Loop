@@ -509,3 +509,46 @@ describe("admin", () => {
         expect(all.page).toHaveLength(1);
     });
 });
+
+// ─────────────────────────────────────────────
+// H. Cancel request (borrower)
+// ─────────────────────────────────────────────
+describe("loans: cancel", () => {
+    async function pendingLoan() {
+        const ctx = await setup();
+        const toolId = await ctx.A.as.mutation(api.tools.create, drill);
+        const loanId = await ctx.B.as.mutation(api.loans.request, {
+            toolId, startDate: "2027-01-10", endDate: "2027-01-12",
+        });
+        return { ...ctx, toolId, loanId };
+    }
+
+    test("#38 borrower can cancel own pending request", async () => {
+        const { t, B, loanId } = await pendingLoan();
+        await B.as.mutation(api.loans.cancel, { loanId });
+        const loan = await t.run((ctx) => ctx.db.get(loanId));
+        expect(loan?.status).toBe("cancelled");
+        expect(loan?.cancelledAt).toBeDefined();
+    });
+
+    test("#39 lender and admin cannot cancel someone else's request", async () => {
+        const { A, C, loanId } = await pendingLoan();
+        await expectCode(A.as.mutation(api.loans.cancel, { loanId }), "FORBIDDEN"); // lender + admin
+        await expectCode(C.as.mutation(api.loans.cancel, { loanId }), "FORBIDDEN"); // stranger
+    });
+
+    test("#40 cannot cancel an approved request", async () => {
+        const { A, B, loanId } = await pendingLoan();
+        await A.as.mutation(api.loans.approve, { loanId });
+        await expectCode(B.as.mutation(api.loans.cancel, { loanId }), "CONFLICT");
+    });
+
+    test("#41 after cancelling, the same dates can be requested again", async () => {
+        const { B, toolId, loanId } = await pendingLoan();
+        await B.as.mutation(api.loans.cancel, { loanId });
+        const again = await B.as.mutation(api.loans.request, {
+            toolId, startDate: "2027-01-10", endDate: "2027-01-12",
+        });
+        expect(again).toBeTruthy();
+    });
+});

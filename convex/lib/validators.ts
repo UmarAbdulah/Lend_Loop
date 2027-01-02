@@ -25,7 +25,8 @@ export const loanStatusValidator = v.union(
     v.literal("pending"),
     v.literal("approved"),
     v.literal("declined"),
-    v.literal("returned")
+    v.literal("returned"),
+    v.literal("cancelled")
 );
 
 export const roleValidator = v.union(v.literal("admin"), v.literal("user"));

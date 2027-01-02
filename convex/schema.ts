@@ -36,6 +36,7 @@ export default defineSchema({
         status: loanStatusValidator,
         decidedAt: v.optional(v.number()),
         returnedAt: v.optional(v.number()),
+        cancelledAt: v.optional(v.number()),
     })
         .index("by_tool_status", ["toolId", "status"])
         .index("by_borrower", ["borrowerId"])
