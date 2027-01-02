@@ -18,6 +18,7 @@ import {
     withNames,
 } from "./lib/loans";
 import { authorize } from "./lib/policy";
+import { logAdminAction } from "./lib/audit";
 
 /** Borrower asks for a tool for a date range (see POLICY["loan.request"]). */
 export const request = mutation({
@@ -144,6 +145,20 @@ export const markReturned = mutation({
         authorize("loan.markReturned", me, loan);
         assertTransition(loan.status, "returned");
         await ctx.db.patch(loanId, { status: "returned", returnedAt: Date.now() });
+
+        // Audit: only when an admin acts on someone else's loan.
+        if (me.role === "admin" && loan.lenderId !== me._id) {
+            const [tool, lender] = await Promise.all([
+                ctx.db.get(loan.toolId),
+                ctx.db.get(loan.lenderId),
+            ]);
+            await logAdminAction(ctx, me, {
+                action: "mark_returned",
+                targetType: "loan",
+                targetId: loanId,
+                detail: `Marked "${tool?.name ?? "a tool"}" returned on behalf of ${lender?.name ?? "the lender"}`,
+            });
+        }
         // Step 5: notify borrower (returned)
     },
 });

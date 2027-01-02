@@ -9,6 +9,7 @@ import { todayUTC } from "./lib/dates";
 import { isOut, loansForTool } from "./lib/loans";
 import { toToolCard } from "./lib/tools";
 import { authorize } from "./lib/policy";
+import { logAdminAction } from "./lib/audit";
 
 /** PUBLIC: available tools, name + category ONLY (no owner info). Paginated. */
 export const listPublic = query({
@@ -146,5 +147,16 @@ export const remove = mutation({
             // Step 5: notify borrower that the request was declined
         }
         await ctx.db.patch(toolId, { removedAt: now });
+
+        // Audit: only when an admin uses admin power on someone else's tool.
+        if (isAdmin && tool.ownerId !== me._id) {
+            const owner = await ctx.db.get(tool.ownerId);
+            await logAdminAction(ctx, me, {
+                action: "remove_tool",
+                targetType: "tool",
+                targetId: toolId,
+                detail: `Removed "${tool.name}" (owner: ${owner?.name ?? "unknown"})`,
+            });
+        }
     },
 });

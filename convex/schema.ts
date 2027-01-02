@@ -55,4 +55,16 @@ export default defineSchema({
     })
         .index("by_key", ["idempotencyKey"])
         .index("by_loan", ["loanId"]),
+
+    auditLog: defineTable({
+        actorId: v.id("users"),
+        action: v.union(
+            v.literal("remove_tool"),
+            v.literal("set_trusted_lender"),
+            v.literal("mark_returned")
+        ),
+        targetType: v.union(v.literal("tool"), v.literal("user"), v.literal("loan")),
+        targetId: v.string(),
+        detail: v.string(),
+    }).index("by_actor", ["actorId"]),
 });

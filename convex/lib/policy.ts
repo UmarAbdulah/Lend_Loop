@@ -24,6 +24,7 @@ type Resources = {
     "admin.viewAllLoans": undefined;
     "admin.listUsers": undefined;
     "admin.setTrustedLender": undefined;
+    "admin.viewAuditLog": undefined;
 };
 
 export type Action = keyof Resources;
@@ -91,6 +92,11 @@ export const POLICY: { [A in Action]: Rule<Resources[A]> } = {
         message: "Admins only.",
     },
     "admin.setTrustedLender": {
+        who: "Admin only",
+        allow: (u) => isAdmin(u),
+        message: "Admins only.",
+    },
+    "admin.viewAuditLog": {
         who: "Admin only",
         allow: (u) => isAdmin(u),
         message: "Admins only.",

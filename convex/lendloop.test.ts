@@ -493,6 +493,7 @@ describe("admin", () => {
         const { B } = await setup();
         await expectCode(B.as.query(api.admin.allLoans, PAGE), "FORBIDDEN");
         await expectCode(B.as.query(api.admin.listUsers, PAGE), "FORBIDDEN");
+        await expectCode(B.as.query(api.admin.auditLog, PAGE), "FORBIDDEN");
         await expectCode(
             B.as.mutation(api.admin.setTrustedLender, { userId: B.id, trusted: true }),
             "FORBIDDEN"
@@ -582,6 +583,7 @@ describe("policy matrix", () => {
             "admin.viewAllLoans": [admin],
             "admin.listUsers": [admin],
             "admin.setTrustedLender": [admin],
+            "admin.viewAuditLog": [admin],
         } as const;
 
         // Make sure the test covers every action in POLICY (no rule left untested).
@@ -605,5 +607,70 @@ describe("policy matrix", () => {
                 ).toBe(expected);
             }
         }
+    });
+});
+
+// ─────────────────────────────────────────────
+// J. Audit log (admin actions)
+// ─────────────────────────────────────────────
+describe("audit log", () => {
+    const readLog = (t: Awaited<ReturnType<typeof setup>>["t"]) =>
+        t.run((ctx) => ctx.db.query("auditLog").collect());
+
+    test("#43 admin removing someone else's tool is logged", async () => {
+        const { t, A, B } = await setup();
+        const toolB = await B.as.mutation(api.tools.create, drill);
+        await A.as.mutation(api.tools.remove, { toolId: toolB });
+
+        const log = await readLog(t);
+        expect(log).toHaveLength(1);
+        expect(log[0].action).toBe("remove_tool");
+        expect(log[0].actorId).toBe(A.id);
+        expect(log[0].detail).toContain("Cordless Drill");
+        expect(log[0].detail).toContain("bob");
+    });
+
+    test("#44 owner removing their own tool is NOT logged", async () => {
+        const { t, B } = await setup();
+        const toolB = await B.as.mutation(api.tools.create, drill);
+        await B.as.mutation(api.tools.remove, { toolId: toolB });
+        expect(await readLog(t)).toHaveLength(0);
+    });
+
+    test("#45 setting Trusted Lender is logged once (no-op changes are not)", async () => {
+        const { t, A, B } = await setup();
+        await A.as.mutation(api.admin.setTrustedLender, { userId: B.id, trusted: true });
+        await A.as.mutation(api.admin.setTrustedLender, { userId: B.id, trusted: true }); // same value
+        const log = await readLog(t);
+        expect(log).toHaveLength(1);
+        expect(log[0].action).toBe("set_trusted_lender");
+        expect(log[0].detail).toBe("Marked bob as Trusted Lender");
+    });
+
+    test("#46 admin marking someone else's loan returned is logged", async () => {
+        const { t, A, B, C } = await setup();
+        const toolB = await B.as.mutation(api.tools.create, drill);
+        const loanId = await C.as.mutation(api.loans.request, {
+            toolId: toolB, startDate: "2027-01-10", endDate: "2027-01-12",
+        });
+        await B.as.mutation(api.loans.approve, { loanId });
+        await A.as.mutation(api.loans.markReturned, { loanId });
+
+        const log = await readLog(t);
+        expect(log).toHaveLength(1);
+        expect(log[0].action).toBe("mark_returned");
+        expect(log[0].detail).toContain("on behalf of bob");
+    });
+
+    test("#47 only admins can read the audit log, and it shows names not emails", async () => {
+        const { A, B } = await setup();
+        await A.as.mutation(api.admin.setTrustedLender, { userId: B.id, trusted: true });
+
+        await expectCode(B.as.query(api.admin.auditLog, PAGE), "FORBIDDEN");
+
+        const res = await A.as.query(api.admin.auditLog, PAGE);
+        expect(res.page).toHaveLength(1);
+        expect(res.page[0].actorName).toBe("alice");
+        expect(JSON.stringify(res.page)).not.toContain("@test.com");
     });
 });

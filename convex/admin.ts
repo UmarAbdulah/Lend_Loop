@@ -6,6 +6,7 @@ import { fail } from "./lib/errors";
 import { todayUTC } from "./lib/dates";
 import { withNames } from "./lib/loans";
 import { authorize } from "./lib/policy";
+import { logAdminAction } from "./lib/audit";
 
 /** Admin: every loan. Paginated (see POLICY["admin.viewAllLoans"]). */
 export const allLoans = query({
@@ -55,6 +56,45 @@ export const setTrustedLender = mutation({
 
         const user = await ctx.db.get(userId);
         if (!user) fail("NOT_FOUND", "User not found.");
+        if (user.trustedLender === trusted) return; // no change → nothing to save or log
+
         await ctx.db.patch(userId, { trustedLender: trusted });
+        await logAdminAction(ctx, me, {
+            action: "set_trusted_lender",
+            targetType: "user",
+            targetId: userId,
+            detail: `${trusted ? "Marked" : "Unmarked"} ${user.name} as Trusted Lender`,
+        });
+    },
+});
+
+/** Admin: the audit log, newest first. Paginated (see POLICY["admin.viewAuditLog"]). */
+export const auditLog = query({
+    args: { paginationOpts: paginationOptsValidator },
+    handler: async (ctx, { paginationOpts }) => {
+        const me = await requireUser(ctx);
+        authorize("admin.viewAuditLog", me, undefined);
+
+        const page = await ctx.db
+            .query("auditLog")
+            .order("desc")
+            .paginate(paginationOpts);
+
+        return {
+            ...page,
+            page: await Promise.all(
+                page.page.map(async (entry) => {
+                    const actor = await ctx.db.get(entry.actorId);
+                    return {
+                        _id: entry._id,
+                        at: entry._creationTime,
+                        actorName: actor?.name ?? "Unknown admin",
+                        action: entry.action,
+                        targetType: entry.targetType,
+                        detail: entry.detail,
+                    };
+                })
+            ),
+        };
     },
 });
