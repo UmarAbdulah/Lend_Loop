@@ -1,5 +1,6 @@
 import { ConvexError } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { getCurrentUser } from "./lib/auth";
 
 
 // checks for the admin
@@ -56,14 +57,5 @@ export const store = mutation({
 // The current user's own record
 export const me = query({
     args: {},
-    handler: async (ctx) => {
-        const identity = await ctx.auth.getUserIdentity();
-        if (!identity) return null;
-        return await ctx.db
-            .query("users")
-            .withIndex("by_token", (q) =>
-                q.eq("tokenIdentifier", identity.tokenIdentifier)
-            )
-            .unique();
-    },
+    handler: async (ctx) => getCurrentUser(ctx),
 });
